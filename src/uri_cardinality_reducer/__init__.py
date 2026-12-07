@@ -21,52 +21,50 @@ __all__ = [
 ]
 
 
+_YEAR = r"(?:19[0-9]{2}|20[0-9]{2})"
+_MONTH = r"(?:0?[1-9]|1[0-2])"
+_DAY = r"(?:0?[1-9]|[12][0-9]|3[01])"
+_DATE = re.compile(
+    rf"(?<![0-9])(?:{_YEAR}(?P<sep1>[-_.]){_MONTH}(?P=sep1){_DAY}"
+    rf"|{_DAY}(?P<sep2>[-_.]){_MONTH}(?P=sep2){_YEAR}"
+    rf"|{_MONTH}(?P<sep3>[-_.]){_DAY}(?P=sep3){_YEAR})(?![0-9])"
+)
+
+
+def _mask_special_values(text: str) -> str:
+    text = re.sub(
+        r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![A-Za-z0-9.-])",
+        "<EMAIL>",
+        text,
+    )
+    text = re.sub(
+        r"(?<![A-Za-z0-9+_-])(?=[A-Za-z0-9+_-]*[A-Za-z+_])[A-Za-z0-9+_-]{32,}={0,2}(?![A-Za-z0-9+_=-])",
+        "<KEY>",
+        text,
+    )
+    text = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<UUID>", text)
+    text = re.sub(r"(?<![0-9a-fA-F])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])", "<HEX>", text)
+    return re.sub(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])", "<IP>", text)
+
+
 def _mask_high_cardinality(text: str) -> str:
     """Replace common high-cardinality values, including email addresses and keys."""
-    try:
-        text = re.sub(
-            r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![A-Za-z0-9.-])",
-            "<EMAIL>",
-            text,
-        )
-        text = re.sub(
-            r"(?<![A-Za-z0-9+_-])[A-Za-z0-9+_-]{32,}={0,2}(?![A-Za-z0-9+_=-])",
-            "<KEY>",
-            text,
-        )
-        text = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<UUID>", text, flags=re.IGNORECASE)
-        text = re.sub(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])", "<HEX>", text, flags=re.IGNORECASE)
-        text = re.sub(r"(?<![0-9a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])", "<HEX>", text, flags=re.IGNORECASE)
-        text = re.sub(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", "<IP>", text)
-        text = re.sub(r"/(?P<num>[0-9]+)(?=/|$)", r"/<NUM>", text)
-        # Heuristic: mask probable username-like segments: alpha-numeric, length >=6,
-        # not common path words (api, users, login, profile, files, products, etc.)
-        common_tokens = [
-            "api",
-            "users",
-            "login",
-            "profile",
-            "files",
-            "products",
-            "download",
-            "search",
-            "blog",
-            "orders",
-            "items",
-        ]
-        def _mask_user_segment(m: re.Match) -> str:
-            seg = m.group(1)
-            if seg.lower() in common_tokens:
-                return "/" + seg
-            # mask if length >=6 and alphanumeric (allow hyphen/underscore)
-            if re.fullmatch(r"[A-Za-z0-9_-]{6,}", seg):
-                return "/<USER>"
-            return "/" + seg
+    text = _mask_special_values(text)
+    text = re.sub(r"/[0-9]+(?=/|$)", "/<NUM>", text)
+    common_tokens = [
+        "api", "users", "login", "profile", "files", "products", "download",
+        "search", "blog", "orders", "items",
+    ]
 
-        text = re.sub(r"/([A-Za-z0-9_-]{3,})(?=/|$)", _mask_user_segment, text)
-    except Exception:
-        return text
-    return text
+    def _mask_user_segment(m: re.Match) -> str:
+        seg = m.group(1)
+        if seg.lower() in common_tokens:
+            return "/" + seg
+        if re.fullmatch(r"[A-Za-z0-9_-]{6,}", seg):
+            return "/<USER>"
+        return "/" + seg
+
+    return re.sub(r"/([A-Za-z0-9_-]{3,})(?=/|$)", _mask_user_segment, text)
 
 
 def normalize_uri(uri: str, include_query: bool = False) -> str:
@@ -82,27 +80,22 @@ def normalize_uri(uri: str, include_query: bool = False) -> str:
     host = parts.netloc.lower()
     path = parts.path.rstrip("/")
 
-    # Mask high-cardinality path segments (numbers, UUIDs, IPs, long hex)
-    def mask_segment(seg: str) -> str:
+    # Mask high-cardinality path segments before passing them to Drain3.
+    def mask_segment(seg: str, mask_filename: bool = True) -> str:
         if not seg:
             return seg
         # UUID
         if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", seg):
             return "<UUID>"
-        # compact 32 hex
-        if re.fullmatch(r"[0-9a-fA-F]{32}", seg):
+        # Long hexadecimal identifiers take precedence over embedded numbers.
+        if re.fullmatch(r"[0-9a-fA-F]{16,}", seg) and re.search(r"[a-fA-F]", seg):
             return "<HEX>"
-        # long hex
-        if re.fullmatch(r"[0-9a-fA-F]{16,}", seg):
-            return "<HEX>"
-        # IPv4
-        if re.fullmatch(r"(?:[0-9]{1,3}\\.){3}[0-9]{1,3}", seg):
-            return "<IP>"
-        # numeric
-        if re.fullmatch(r"[0-9]+", seg):
-            return "<NUM>"
+        seg = _mask_special_values(seg)
+        seg = _DATE.sub("<DATE>", seg)
+        seg = re.sub(rf"(?<![0-9]){_YEAR}(?![0-9])", "<YEAR>", seg)
+        seg = re.sub(r"[0-9]+", "<NUM>", seg)
         # filename with extension (e.g., report.pdf)
-        if re.fullmatch(r"[A-Za-z0-9_\-]+\.[A-Za-z0-9]{1,8}", seg):
+        if mask_filename and re.fullmatch(r"[A-Za-z0-9_\-]+\.[A-Za-z0-9]{1,8}", seg):
             return "<FILE>"
         return seg
 
@@ -115,7 +108,7 @@ def normalize_uri(uri: str, include_query: bool = False) -> str:
         for p in parts.query.split("&"):
             if not p:
                 continue
-            k = p.split("=", 1)[0]
+            k = mask_segment(p.split("=", 1)[0], mask_filename=False)
             names.append(k)
         if names:
             suffix = "".join(f"/{n}/<*>" for n in names)

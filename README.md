@@ -15,10 +15,20 @@ print(reduced_cardinality_uri)`
 The output should be:
 `https://example.com/users/<UUID>/profile`
 
+### Date and number masking
+Path segments and included query names use `<DATE>` for date-like strings in
+year-month-day, day-month-year, or month-day-year order with `-`, `_`, or `.`
+separators. The year must be 1900-2099, the month 1-12, and the day 1-31;
+calendar validity is not checked. Four-digit years in that range become
+`<YEAR>`, and other digit sequences become `<NUM>`, including those embedded
+in a segment. Slash-separated components are treated as separate path segments.
+UUIDs, IP addresses, email addresses, keys, and long hexadecimal identifiers retain
+their specialized masks. Query values are dropped or masked as `<*>`.
+
 ### Additional examples:
   | Original URI | URI masked template |
   | :--- | :--- |
   | `https://example.com/users/bobjones/posts/789` | `https://example.com/users/<USER>/posts/<NUM>` |
-  | `https://api.example.com/v1/orders/2024-01-15/items/42` | `https://api.example.com/v<<NUM>>/orders/<USER>/items/<NUM>` |
+  | `https://api.example.com/v1/orders/2024-01-15/items/42` | `https://api.example.com/v<NUM>/orders/<DATE>/items/<NUM>` |
   | `https://example.com/users/550e8400-e29b-41d4-a716-446655440000/profile` | `https://example.com/users/<UUID>/profile` |
   

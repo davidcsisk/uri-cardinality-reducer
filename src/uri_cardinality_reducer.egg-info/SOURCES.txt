@@ -1,3 +1,5 @@
+LICENSE
+README.md
 pyproject.toml
 src/uri_cardinality_reducer/__init__.py
 src/uri_cardinality_reducer/drain3.ini

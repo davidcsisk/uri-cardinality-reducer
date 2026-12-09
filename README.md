@@ -4,6 +4,17 @@ The purpose of this module is to provide a callable function that takes a typica
 ### Installation
 pip install uri_cardinality_reducer
 
+### Publishing a release
+Publishing a GitHub release triggers the PyPI workflow. If it does not run,
+you can run it manually from the default branch, specifying the release tag:
+
+```sh
+gh workflow run python-publish.yml --ref main -f tag=1.0.3
+```
+
+Replace `1.0.3` with the tag you want to publish. The tag must contain the
+intended package version, and the version must not already exist on PyPI.
+
 ### Example usage:
 `from uri_cardinality_reducer import UriCardinalityReducer
 reducer = UriCardinalityReducer(include_query=True)

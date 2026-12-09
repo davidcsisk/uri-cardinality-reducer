@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uri-cardinality-reducer"
-version = "1.0.3"
+version = "1.0.4"
 description = "Extract low-cardinality URI templates from real URI's, requires drain3."
 readme = "README.md"
 requires-python = ">=3.8"
-dependencies = ["drain3"]
+dependencies = ["drain3", "pyspellchecker>=0.8.4,<0.9"]
 authors = [
     {name = "David C. Sisk"}
 ]

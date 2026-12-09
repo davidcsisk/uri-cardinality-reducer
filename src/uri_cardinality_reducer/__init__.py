@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import re
 from drain3 import TemplateMiner
 from drain3.template_miner_config import TemplateMinerConfig
+from spellchecker import SpellChecker
 
 __all__ = [
     "UriCardinalityReducer",
@@ -29,6 +30,25 @@ _DATE = re.compile(
     rf"|{_DAY}(?P<sep2>[-_.]){_MONTH}(?P=sep2){_YEAR}"
     rf"|{_MONTH}(?P<sep3>[-_.]){_DAY}(?P=sep3){_YEAR})(?![0-9])"
 )
+_DICTIONARY = SpellChecker().word_frequency
+_ROUTE_WORDS = frozenset({"api", "foo"})
+_PLACEHOLDER = re.compile(r"(<[A-Z]+>)")
+_STRING_TOKEN = re.compile(r"[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*")
+
+
+def _mask_string_ids(text: str) -> str:
+    def mask_token(match: re.Match) -> str:
+        token = match.group()
+        words = re.findall(r"[A-Za-z]+", token)
+        if any(word.lower() not in _DICTIONARY and word.lower() not in _ROUTE_WORDS for word in words):
+            return "<STRINGID>"
+        return token
+
+    parts = _PLACEHOLDER.split(text)
+    return "".join(
+        part if _PLACEHOLDER.fullmatch(part) else _STRING_TOKEN.sub(mask_token, part)
+        for part in parts
+    )
 
 
 def _mask_special_values(text: str) -> str:
@@ -50,21 +70,7 @@ def _mask_special_values(text: str) -> str:
 def _mask_high_cardinality(text: str) -> str:
     """Replace common high-cardinality values, including email addresses and keys."""
     text = _mask_special_values(text)
-    text = re.sub(r"/[0-9]+(?=/|$)", "/<NUM>", text)
-    common_tokens = [
-        "api", "users", "login", "profile", "files", "products", "download",
-        "search", "blog", "orders", "items",
-    ]
-
-    def _mask_user_segment(m: re.Match) -> str:
-        seg = m.group(1)
-        if seg.lower() in common_tokens:
-            return "/" + seg
-        if re.fullmatch(r"[A-Za-z0-9_-]{6,}", seg):
-            return "/<USER>"
-        return "/" + seg
-
-    return re.sub(r"/([A-Za-z0-9_-]{3,})(?=/|$)", _mask_user_segment, text)
+    return re.sub(r"/[0-9]+(?=/|$)", "/<NUM>", text)
 
 
 def normalize_uri(uri: str, include_query: bool = False) -> str:
@@ -92,6 +98,15 @@ def normalize_uri(uri: str, include_query: bool = False) -> str:
             return "<HEX>"
         seg = _mask_special_values(seg)
         seg = _DATE.sub("<DATE>", seg)
+        # Preserve the existing filename mask and extensions on dated filenames.
+        if mask_filename and re.fullmatch(r"[A-Za-z_\-]+\.[A-Za-z]{1,8}", seg):
+            return "<FILE>"
+        extension = ""
+        if mask_filename:
+            match = re.search(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", seg)
+            if match:
+                seg, extension = seg[:match.start()], match.group()
+        seg = _mask_string_ids(seg) + extension
         seg = re.sub(rf"(?<![0-9]){_YEAR}(?![0-9])", "<YEAR>", seg)
         seg = re.sub(r"[0-9]+", "<NUM>", seg)
         # filename with extension (e.g., report.pdf)
@@ -171,7 +186,7 @@ class UriCardinalityReducer:
 
         # drain3 may replace tokens with generic "<*>"; map those back to our
         # input tokens (which contain meaningful placeholders like <UUID>,
-        # <NUM>, <USER>) when lengths align.
+        # <NUM>, <STRINGID>) when lengths align.
         mapped_tokens = []
         if len(tokens_out) == len(tokens_in) and len(tokens_out) > 0:
             for out_t, in_t in zip(tokens_out, tokens_in):
